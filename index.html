@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>ULTIMATE WEB FPS</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050505; font-family: 'Segoe UI', sans-serif; user-select: none; }
+        canvas { display: block; }
+        
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 20px; box-sizing: border-box;
+        }
+
+        #crosshair {
+            position: absolute; top: 50%; left: 50%; width: 4px; height: 4px;
+            background: #00ffcc; border-radius: 50%; transform: translate(-50%, -50%);
+            box-shadow: 0 0 10px #00ffcc; transition: all 0.05s;
+        }
+        .crosshair-line { position: absolute; background: rgba(0, 255, 204, 0.7); }
+        #ch-top { top: -15px; left: 1px; width: 2px; height: 10px; }
+        #ch-bottom { top: 9px; left: 1px; width: 2px; height: 10px; }
+        #ch-left { top: 1px; left: -15px; width: 10px; height: 2px; }
+        #ch-right { top: 1px; left: 9px; width: 10px; height: 2px; }
+
+        .top-hud { display: flex; justify-content: space-between; align-items: flex-start; }
+        
+        #score-display {
+            color: #fff; font-size: 28px; font-weight: 900; letter-spacing: 2px;
+            text-shadow: 0 0 15px #00ffcc;
+        }
+
+        .health-container { width: 300px; }
+        .health-text { color: #ff3366; font-size: 14px; font-weight: bold; margin-bottom: 5px; text-shadow: 0 0 5px #ff3366; }
+        .health-bar-bg { width: 100%; height: 20px; background: rgba(255,0,0,0.2); border: 2px solid #ff3366; border-radius: 10px; overflow: hidden; }
+        #health-bar-fill { width: 100%; height: 100%; background: #ff3366; box-shadow: 0 0 10px #ff3366; transition: width 0.2s ease-out; }
+
+        #screens {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(5, 5, 10, 0.9); display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: white; pointer-events: auto; z-index: 10; backdrop-filter: blur(5px);
+        }
+        
+        #screens h1 { font-size: 5rem; color: #00ffcc; text-shadow: 0 0 30px #00ffcc; margin: 0 0 20px 0; font-weight: 900; }
+        #screens p { font-size: 1.2rem; color: #aaa; margin-bottom: 40px; text-align: center; line-height: 1.6; }
+        
+        button {
+            padding: 15px 50px; font-size: 1.5rem; font-weight: bold; text-transform: uppercase;
+            background: rgba(0, 255, 204, 0.1); color: #00ffcc; border: 2px solid #00ffcc;
+            border-radius: 5px; cursor: pointer; transition: all 0.2s;
+        }
+        button:hover { background: #00ffcc; color: #000; box-shadow: 0 0 30px #00ffcc; transform: scale(1.05); }
+        
+        #damage-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            box-shadow: inset 0 0 0 0 rgba(255, 0, 0, 0); transition: box-shadow 0.2s; pointer-events: none;
+        }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div class="top-hud">
+            <div id="score-display">00000</div>
+            <div class="health-container">
+                <div class="health-text">ARMOR INTEGRITY</div>
+                <div class="health-bar-bg"><div id="health-bar-fill"></div></div>
+            </div>
+        </div>
+        <div id="crosshair">
+            <div class="crosshair-line" id="ch-top"></div><div class="crosshair-line" id="ch-bottom"></div>
+            <div class="crosshair-line" id="ch-left"></div><div class="crosshair-line" id="ch-right"></div>
+        </div>
+        <div id="damage-overlay"></div>
+    </div>
+
+    <div id="screens">
+        <h1 id="title-text">VOID RIPPER</h1>
+        <p id="desc-text">W A S D - 이동<br>마우스 - 시점 조작<br>좌클릭 - 사격 (Hold to auto-fire)</p>
+        <button id="start-btn">ENTER COMBAT</button>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+        // --- 1. 씬 및 렌더러 설정 (그림자 켜기) ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x050510, 0.015);
+
+        const camera = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.y = 2;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setClearColor(0x050510);
+        renderer.shadowMap.enabled = true; // 그림자 활성화
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // --- 2. 조명 설정 ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.1);
+        scene.add(ambientLight);
+
+        const spotLight = new THREE.SpotLight(0x00ffcc, 5);
+        spotLight.position.set(0, 50, 0);
+        spotLight.angle = Math.PI / 3;
+        spotLight.penumbra = 0.5;
+        spotLight.castShadow = true;
+        spotLight.shadow.mapSize.width = 2048;
+        spotLight.shadow.mapSize.height = 2048;
+        scene.add(spotLight);
+
+        // --- 3. 환경 (바닥 및 기둥) ---
+        const floorGeo = new THREE.PlaneGeometry(200, 200);
+        const floorMat = new THREE.MeshStandardMaterial({ color: 0x111115, roughness: 0.1, metalness: 0.5 });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        const grid = new THREE.GridHelper(200, 100, 0x00ffcc, 0x002222);
+        grid.position.y = 0.01;
+        grid.material.opacity = 0.2;
+        grid.material.transparent = true;
+        scene.add(grid);
+
+        // --- 4. 무기 모델링 (SF 블래스터) ---
+        const gunGroup = new THREE.Group();
+        
+        // 총열
+        const barrelGeo = new THREE.CylinderGeometry(0.05, 0.08, 0.6, 8);
+        const gunMat = new THREE.MeshStandardMaterial({ color: 0x222222, metalness: 0.8, roughness: 0.2 });
+        const barrel = new THREE.Mesh(barrelGeo, gunMat);
+        barrel.rotation.x = Math.PI / 2;
+        barrel.position.set(0, 0, -0.3);
+        gunGroup.add(barrel);
+
+        // 총몸
+        const bodyGeo = new THREE.BoxGeometry(0.15, 0.2, 0.5);
+        const body = new THREE.Mesh(bodyGeo, gunMat);
+        body.position.set(0, -0.05, 0.1);
+        gunGroup.add(body);
+
+        // 조준경 (발광체)
+        const scopeGeo = new THREE.BoxGeometry(0.05, 0.05, 0.2);
+        const scopeMat = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x00ffcc, emissiveIntensity: 2 });
+        const scope = new THREE.Mesh(scopeGeo, scopeMat);
+        scope.position.set(0, 0.1, 0.05);
+        gunGroup.add(scope);
+
+        gunGroup.position.set(0.4, -0.4, -0.6); // 화면 우측 하단
+        camera.add(gunGroup);
+        scene.add(camera);
+
+        // --- 5. 파티클 시스템 (폭발 효과) ---
+        const particles = [];
+        const particleGeo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+        
+        function createExplosion(x, y, z, color) {
+            const particleMat = new THREE.MeshBasicMaterial({ color: color });
+            for (let i = 0; i < 20; i++) {
+                const particle = new THREE.Mesh(particleGeo, particleMat);
+                particle.position.set(x, y, z);
+                
+                // 무작위 방향과 속도
+                particle.velocity = new THREE.Vector3(
+                    (Math.random() - 0.5) * 20,
+                    (Math.random() - 0.5) * 20,
+                    (Math.random() - 0.5) * 20
+                );
+                particle.life = 1.0; // 1초 수명
+                scene.add(particle);
+                particles.push(particle);
+            }
+        }
+
+        // --- 6. 게임 상태 및 컨트롤 ---
+        let state = { score: 0, health: 100, isPlaying: false };
+        const controls = new PointerLockControls(camera, document.body);
+        
+        const ui = {
+            screens: document.getElementById('screens'),
+            btn: document.getElementById('start-btn'),
+            title: document.getElementById('title-text'),
+            desc: document.getElementById('desc-text'),
+            score: document.getElementById('score-display'),
+            healthFill: document.getElementById('health-bar-fill'),
+            damageOverlay: document.getElementById('damage-overlay'),
+            crosshair: document.getElementById('crosshair')
+        };
+
+        ui.btn.addEventListener('click', () => controls.lock());
+        
+        controls.addEventListener('lock', () => {
+            ui.screens.style.display = 'none';
+            if(!state.isPlaying) resetGame();
+        });
+        controls.addEventListener('unlock', () => {
+            if(state.health > 0) {
+                ui.screens.style.display = 'flex';
+                ui.title.innerText = "PAUSED";
+                ui.btn.innerText = "RESUME";
+            }
+        });
+
+        // --- 7. 적 시스템 (클래스 구조화) ---
+        const enemies = [];
+        const enemyGeo = new THREE.DodecahedronGeometry(1);
+        const enemyMat = new THREE.MeshStandardMaterial({ 
+            color: 0x111111, metalness: 0.8, roughness: 0.2, 
+            emissive: 0xff0055, emissiveIntensity: 0.5 
+        });
+
+        class Enemy {
+            constructor() {
+                this.mesh = new THREE.Mesh(enemyGeo, enemyMat);
+                this.mesh.castShadow = true;
+                
+                const angle = Math.random() * Math.PI * 2;
+                const radius = 30 + Math.random() * 20;
+                this.mesh.position.set(Math.cos(angle) * radius, 1.5, Math.sin(angle) * radius);
+                
+                // 적만의 라이트 추가 (붉은빛 뿜뿜)
+                this.light = new THREE.PointLight(0xff0055, 2, 10);
+                this.mesh.add(this.light);
+                
+                scene.add(this.mesh);
+                this.speed = 4 + (state.score / 2000); // 점수에 따른 속도 증가
+            }
+            update(delta) {
+                // 플레이어를 향해 둥둥 떠다니며 이동
+                this.mesh.lookAt(camera.position);
+                this.mesh.translateZ(this.speed * delta);
+                this.mesh.position.y = 1.5 + Math.sin(performance.now() * 0.005) * 0.5; // Bobbing 효과
+                this.mesh.rotation.z += delta; // 회전 효과
+            }
+        }
+
+        function spawnEnemy() {
+            if(!state.isPlaying) return;
+            enemies.push(new Enemy());
+        }
+
+        // --- 8. 사격 시스템 ---
+        const raycaster = new THREE.Raycaster();
+        let isShooting = false;
+        let lastShootTime = 0;
+        const fireRate = 100; // ms
+
+        document.addEventListener('mousedown', (e) => { if (e.button === 0 && controls.isLocked) isShooting = true; });
+        document.addEventListener('mouseup', (e) => { if (e.button === 0) isShooting = false; });
+
+        function fireWeapon() {
+            const now = performance.now();
+            if (now - lastShootTime < fireRate) return;
+            lastShootTime = now;
+
+            // 반동 애니메이션 (총)
+            gunGroup.position.z = -0.4;
+            gunGroup.rotation.x = 0.1;
+            setTimeout(() => { gunGroup.position.z = -0.6; gunGroup.rotation.x = 0; }, 50);
+
+            // 반동 애니메이션 (크로스헤어 확장)
+            ui.crosshair.style.transform = 'translate(-50%, -50%) scale(1.5)';
+            setTimeout(() => ui.crosshair.style.transform = 'translate(-50%, -50%) scale(1)', 50);
+
+            // 총구 섬광 (Muzzle Flash)
+            spotLight.intensity = 15;
+            setTimeout(() => spotLight.intensity = 5, 30);
+
+            // 레이캐스팅 (타격 판정)
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+            const enemyMeshes = enemies.map(e => e.mesh);
+            const intersects = raycaster.intersectObjects(enemyMeshes);
+
+            if (intersects.length > 0) {
+                const hitMesh = intersects[0].object;
+                const enemyIndex = enemies.findIndex(e => e.mesh === hitMesh);
+                
+                if (enemyIndex > -1) {
+                    createExplosion(hitMesh.position.x, hitMesh.position.y, hitMesh.position.z, 0xff0055);
+                    scene.remove(hitMesh);
+                    enemies.splice(enemyIndex, 1);
+                    
+                    state.score += 100;
+                    ui.score.innerText = String(state.score).padStart(5, '0');
+                    
+                    spawnEnemy();
+                    if(Math.random() > 0.7) spawnEnemy(); // 가끔 2마리씩 젠
+                }
+            }
+        }
+
+        // --- 9. 이동 및 메인 루프 ---
+        const keys = { KeyW: false, KeyS: false, KeyA: false, KeyD: false };
+        document.addEventListener('keydown', e => { if(keys.hasOwnProperty(e.code)) keys[e.code] = true; });
+        document.addEventListener('keyup', e => { if(keys.hasOwnProperty(e.code)) keys[e.code] = false; });
+
+        const velocity = new THREE.Vector3();
+        const direction = new THREE.Vector3();
+        const clock = new THREE.Clock();
+
+        function takeDamage(amount) {
+            state.health = Math.max(0, state.health - amount);
+            ui.healthFill.style.width = `${state.health}%`;
+            
+            // 피격 효과
+            ui.damageOverlay.style.boxShadow = 'inset 0 0 100px 50px rgba(255, 0, 50, 0.5)';
+            setTimeout(() => ui.damageOverlay.style.boxShadow = 'inset 0 0 0 0 rgba(255, 0, 50, 0)', 150);
+
+            // 카메라 흔들림 (Camera Shake)
+            const shake = setInterval(() => {
+                camera.position.x += (Math.random() - 0.5) * 0.2;
+                camera.position.y += (Math.random() - 0.5) * 0.2;
+            }, 16);
+            setTimeout(() => { clearInterval(shake); camera.position.y = 2; camera.position.x = 0; }, 100);
+
+            if (state.health <= 0) gameOver();
+        }
+
+        function gameOver() {
+            state.isPlaying = false;
+            controls.unlock();
+            ui.screens.style.display = 'flex';
+            ui.title.innerText = "SYSTEM FAILURE";
+            ui.title.style.color = "#ff3366";
+            ui.desc.innerHTML = `최종 생존 점수: <span style="color:#00ffcc; font-size:2rem">${state.score}</span><br>기체가 파괴되었습니다.`;
+            ui.btn.innerText = "REBOOT SYSTEM";
+        }
+
+        function resetGame() {
+            state.score = 0;
+            state.health = 100;
+            state.isPlaying = true;
+            ui.score.innerText = "00000";
+            ui.healthFill.style.width = "100%";
+            ui.title.style.color = "#00ffcc";
+            
+            enemies.forEach(e => scene.remove(e.mesh));
+            enemies.length = 0;
+            for(let i=0; i<7; i++) spawnEnemy();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = Math.min(clock.getDelta(), 0.1); // 방어코드
+
+            if (controls.isLocked && state.isPlaying) {
+                // 부드러운 이동 (마찰 및 가속)
+                velocity.x -= velocity.x * 10.0 * delta;
+                velocity.z -= velocity.z * 10.0 * delta;
+
+                direction.z = Number(keys.KeyW) - Number(keys.KeyS);
+                direction.x = Number(keys.KeyD) - Number(keys.KeyA);
+                direction.normalize();
+
+                const speed = 60.0;
+                if (keys.KeyW || keys.KeyS) velocity.z -= direction.z * speed * delta;
+                if (keys.KeyA || keys.KeyD) velocity.x -= direction.x * speed * delta;
+
+                controls.moveRight(-velocity.x * delta);
+                controls.moveForward(-velocity.z * delta);
+                
+                // 플레이어 걷는 바운스 효과 (Head bobbing)
+                if (Math.abs(velocity.x) > 0.1 || Math.abs(velocity.z) > 0.1) {
+                    camera.position.y = 2 + Math.sin(performance.now() * 0.01) * 0.05;
+                }
+
+                // 자동 연사
+                if (isShooting) fireWeapon();
+
+                // 적 업데이트 및 충돌 체크
+                for (let i = enemies.length - 1; i >= 0; i--) {
+                    const e = enemies[i];
+                    e.update(delta);
+                    if (e.mesh.position.distanceTo(camera.position) < 2.5) {
+                        takeDamage(20);
+                        createExplosion(e.mesh.position.x, e.mesh.position.y, e.mesh.position.z, 0xff0055);
+                        scene.remove(e.mesh);
+                        enemies.splice(i, 1);
+                        spawnEnemy();
+                    }
+                }
+            }
+
+            // 파티클(폭발) 업데이트
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.position.addScaledVector(p.velocity, delta);
+                p.rotation.x += delta * 10;
+                p.rotation.y += delta * 10;
+                p.scale.multiplyScalar(0.9); // 점점 작아짐
+                p.life -= delta * 2;
+                
+                if (p.life <= 0 || p.scale.x < 0.01) {
+                    scene.remove(p);
+                    particles.splice(i, 1);
+                }
+            }
+
+            // 조명이 플레이어를 따라다님 (전체 맵을 밝히기 위해)
+            spotLight.position.x = camera.position.x;
+            spotLight.position.z = camera.position.z;
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
